@@ -303,6 +303,44 @@ try {
   check('播放器计数', /第 \d+ \/ \d+ 首/.test(p1.count), p1.count);
   check('列表高亮当前行', p1.playingRow);
   /*
+   * 回归：正在播放的那一行，歌名 / 歌手 / 时长必须都还在。
+   *
+   * 为什么单独钉一条：旧版用 CSS Grid 排这一行，文字列是 minmax(0, 1fr)、
+   * 时长列是 auto —— 两条轨道都能被压到 0 宽。真被压没的时候，
+   * 剩下的只有序号列（均衡器）和封面列，看起来就像「播放中的那行是空的」。
+   * 现在这一行改成 flex：序号/封面/时长都是 flex:none，只有文字列能被压缩，
+   * 而且压到底也只是省略号，不会消失。
+   */
+  const rowTxt = JSON.parse(await cdp.eval(`(() => {
+    const li = document.querySelector('#songList .song.playing');
+    if (!li) return JSON.stringify({ missing: true });
+    const q = (s) => li.querySelector(s);
+    const box = (e) => e ? Math.round(e.getBoundingClientRect().width) : -1;
+    const cs = (e) => e ? getComputedStyle(e) : null;
+    const nm = q('.s-name'), mt = q('.s-meta'), du = q('.s-dur');
+    return JSON.stringify({
+      nameW: box(nm), metaW: box(mt), durW: box(du),
+      nameText: nm ? nm.textContent.trim() : '',
+      metaText: mt ? mt.textContent.trim() : '',
+      durText: du ? du.textContent.trim() : '',
+      nameOp: cs(nm) ? cs(nm).opacity : 'x',
+      metaOp: cs(mt) ? cs(mt).opacity : 'x',
+      durOp: cs(du) ? cs(du).opacity : 'x',
+      rowOp: cs(li).opacity,
+      rowVis: cs(li).visibility
+    });
+  })()`));
+  check('播放中的那一行有歌名', !rowTxt.missing && !!rowTxt.nameText && rowTxt.nameW > 0,
+    `${rowTxt.nameText} / ${rowTxt.nameW}px`);
+  check('播放中的那一行有歌手', !rowTxt.missing && !!rowTxt.metaText && rowTxt.metaW > 0,
+    `${rowTxt.metaText} / ${rowTxt.metaW}px`);
+  check('播放中的那一行有时长', !rowTxt.missing && !!rowTxt.durText && rowTxt.durW > 0,
+    `${rowTxt.durText} / ${rowTxt.durW}px`);
+  check('播放中的那一行整体是可见的（没被入场动画留在透明状态）',
+    !rowTxt.missing && rowTxt.rowOp === '1' && rowTxt.rowVis === 'visible'
+      && rowTxt.nameOp === '1' && rowTxt.metaOp === '1' && rowTxt.durOp === '1',
+    `row opacity=${rowTxt.rowOp} vis=${rowTxt.rowVis}`);
+  /*
    * 按钮图标要轮询：某些曲子（比如前面那两首故意设成 VIP 的）会被跳过，
    * 跳的过程中图标本来就是播放态。原来这里立刻断言图标是 #ic-pause，遇到跳歌就红。
    */

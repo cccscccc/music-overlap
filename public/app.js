@@ -47,7 +47,55 @@ const el = {
   pBar: $('pBar'), pLoad: $('pLoad'), pFill: $('pFill'), pKnob: $('pKnob'),
   pCur: $('pCur'), pDur: $('pDur'), pCount: $('pCount'),
   pVolBtn: $('pVolBtn'), pVol: $('pVol'), pClose: $('pClose'),
+
+  themeToggle: $('themeToggle'),
 };
+
+/* ───────────────────────── 主题：深色 / 浅色 ─────────────────────────
+ * 深色是默认，浅色是「白天在纸上看」的那一套，两套的配色是分别调过的
+ * （浅色底下同样的红/蓝/金都要压深一档才够对比度）。
+ * 选择记在 localStorage 里，刷新后还在；页面 <head> 里也有一小段同样的
+ * 读取逻辑，所以刷新不会先闪一下深色再切回来。 */
+const THEME_KEY = 'music-overlap-theme';
+
+function applyTheme(theme, save = true) {
+  const t = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', t);
+  if (el.themeToggle) {
+    el.themeToggle.setAttribute('aria-pressed', String(t === 'light'));
+    el.themeToggle.title = t === 'light' ? '切换到深色主题' : '切换到浅色主题';
+    const label = el.themeToggle.querySelector('.theme-txt');
+    if (label) label.textContent = t === 'light' ? '深色' : '浅色';
+  }
+  if (save) {
+    try { localStorage.setItem(THEME_KEY, t); } catch { /* 隐私模式存不住，无所谓 */ }
+  }
+  return t;
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+  applyTheme(cur === 'light' ? 'dark' : 'light');
+}
+
+/**
+ * 窄屏上搜索框只剩一百多像素，"搜索歌名 / 歌手" 这个 placeholder 会被截掉，
+ * 换成短的。窗口尺寸变了也跟着换。
+ */
+function syncFilterPlaceholder() {
+  if (!el.filter) return;
+  const w = window.innerWidth;
+  el.filter.placeholder = w <= 380 ? '歌名' : (w <= 560 ? '歌名 / 歌手' : '搜索歌名 / 歌手');
+}
+
+/* 播放器是固定在底部的：页面底部要按它**真实**的高度留出空间，
+ * 否则最后一张卡（对比记录）会被压在播放器下面。
+ * 各断点的播放器高度不一样（手机上更矮），量出来最保险。 */
+function syncPlayerHeight() {
+  if (!el.player) return;
+  const h = Math.round(el.player.getBoundingClientRect().height);
+  if (h > 0) document.documentElement.style.setProperty('--player-h', `${h}px`);
+}
 
 /** 平台元信息（跟服务端 platforms/index.mjs 保持一致） */
 const PLATFORMS = {
@@ -696,6 +744,7 @@ function setPlayIcon(playing) {
 function openPlayer() {
   el.player.classList.add('show');
   document.body.classList.add('player-open');
+  syncPlayerHeight();
 }
 
 function paintPlayer(index, alt = 0) {
@@ -1692,6 +1741,21 @@ el.songList.addEventListener('click', (e) => {
   skipStreak = 0;
   playAt(idx);
 });
+
+if (el.themeToggle) el.themeToggle.addEventListener('click', toggleTheme);
+try {
+  const saved = localStorage.getItem(THEME_KEY);
+  applyTheme(saved === 'light' ? 'light' : 'dark', false);
+} catch { applyTheme('dark', false); }
+window.addEventListener('resize', () => {
+  syncPlayerHeight();
+  syncFilterPlaceholder();
+});
+if (window.ResizeObserver && el.player) {
+  try { new ResizeObserver(syncPlayerHeight).observe(el.player); } catch { /* 忽略 */ }
+}
+syncPlayerHeight();
+syncFilterPlaceholder();
 
 restoreInputs();
 setView(state.view);

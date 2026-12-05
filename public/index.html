@@ -1,11 +1,18 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>我们的音乐重合度 · 网易云 / QQ 音乐 / 酷狗歌单对比</title>
 <link rel="icon" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%230c0d12'/><path d='M13.5 22V10.5l9-2V20' stroke='%23ff5b6e' stroke-width='2.3' fill='none' stroke-linecap='round' stroke-linejoin='round'/><circle cx='10.8' cy='22' r='3.1' fill='%23ff5b6e'/><circle cx='19.8' cy='20' r='3.1' fill='%23ffb648'/></svg>">
 <link rel="stylesheet" href="style.css">
+<script>
+  /* 主题要在第一次绘制前定下来，否则刷新会先闪一下深色 */
+  try {
+    var t = localStorage.getItem('music-overlap-theme');
+    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  } catch (e) { /* 隐私模式下读不到就算了，用默认的深色 */ }
+</script>
 </head>
 <body>
 
@@ -27,6 +34,9 @@
     <symbol id="ic-close" viewBox="0 0 24 24"><path d="M6.2 6.2 17.8 17.8M17.8 6.2 6.2 17.8"/></symbol>
     <symbol id="ic-swap" viewBox="0 0 24 24"><path d="M4 8.5h13"/><path d="M13.8 5.4 17 8.5l-3.2 3.1"/><path d="M20 15.5H7"/><path d="M10.2 12.4 7 15.5l3.2 3.1"/></symbol>
     <symbol id="ic-warn" viewBox="0 0 24 24"><path d="M12 4.6 21 20H3z"/><path d="M12 10v4.2"/><path d="M12 17.2h.01"/></symbol>
+    <symbol id="ic-moon" viewBox="0 0 24 24"><path d="M20 14.4A8.4 8.4 0 0 1 9.6 4a8.4 8.4 0 1 0 10.4 10.4z"/></symbol>
+    <symbol id="ic-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.6M12 18.8v2.6M21.4 12h-2.6M5.2 12H2.6M18.6 5.4l-1.9 1.9M7.3 16.7l-1.9 1.9M18.6 18.6l-1.9-1.9M7.3 7.3 5.4 5.4"/></symbol>
+    <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="10.6" cy="10.6" r="6.1"/><path d="M15.2 15.2 20 20"/></symbol>
   </defs>
 </svg>
 
@@ -43,17 +53,33 @@
   </svg>
 </div>
 
+<!-- ══ 顶栏：品牌 + 主题开关 ══ -->
 <header class="topbar">
-  <div class="brand">
-    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-      <path d="M13.5 22V10.5l9-2V20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
-      <circle cx="10.8" cy="22" r="3.1" style="fill:var(--side-a)"/>
-      <circle cx="19.8" cy="20" r="3.1" style="fill:var(--shared)"/>
-    </svg>
-    <h1>我们的音乐重合度</h1>
+  <div class="topbar-inner">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M13.5 22V10.5l9-2V20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="10.8" cy="22" r="3.1" style="fill:var(--side-a)"/>
+        <circle cx="19.8" cy="20" r="3.1" style="fill:var(--shared)"/>
+      </svg>
+      <span class="brand-name">我们的音乐重合度</span>
+    </div>
+
+    <button id="themeToggle" class="theme-toggle" type="button" aria-pressed="false" title="切换到浅色主题">
+      <svg class="theme-ic theme-ic-moon" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-moon"/></svg>
+      <svg class="theme-ic theme-ic-sun" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-sun"/></svg>
+      <span class="theme-txt">浅色</span>
+    </button>
   </div>
-  <p class="tagline">贴歌单链接，看看有多少首是你们一起在听的 ·  网易云 / QQ 音乐 / 酷狗都行，跨平台也能比，最多 6 个人</p>
 </header>
+
+<!-- ══ 英雄区：一句话说明 ══ -->
+<section class="hero">
+  <p class="tagline">
+    <span class="tl-1">贴歌单链接，看看有多少首是你们一起在听的</span>
+    <span class="tl-2"><span class="nowrap">网易云 / QQ 音乐 / 酷狗</span>都行，<span class="nowrap">跨平台</span>也能比，<span class="nowrap">最多 6 个人</span></span>
+  </p>
+</section>
 
 <main>
   <!-- ══ 输入 ══ -->
@@ -62,7 +88,7 @@
       <div class="side side-a">
         <label for="inputA"><span class="dot"></span>第一个人的歌单</label>
         <input id="inputA" type="text" spellcheck="false" autocomplete="off"
-               placeholder="粘贴歌单链接，或 App 里复制的一整段分享文案">
+               placeholder="粘贴歌单链接，或分享文案">
         <div class="hint" id="hintA"></div>
       </div>
 
@@ -73,21 +99,23 @@
       <div class="side side-b">
         <label for="inputB"><span class="dot"></span>第二个人的歌单</label>
         <input id="inputB" type="text" spellcheck="false" autocomplete="off"
-               placeholder="也可以贴 QQ 音乐 / 酷狗的歌单链接，或 TA 的网易云主页（整段分享文案也认）">
+               placeholder="也可以贴 QQ 音乐 / 酷狗的链接">
         <div class="hint" id="hintB"></div>
       </div>
     </div>
 
     <div id="morePeople" class="more-people"></div>
 
-    <button id="addPersonBtn" class="add-person" type="button">
-      <span class="plus" aria-hidden="true">＋</span><span class="lbl">添加第三个人</span>
-    </button>
+    <div class="input-foot">
+      <button id="addPersonBtn" class="add-person" type="button">
+        <span class="plus" aria-hidden="true">＋</span><span class="lbl">添加第三个人</span>
+      </button>
 
-    <div class="actions">
-      <button id="runBtn" class="primary">开始对比</button>
-      <button id="demoBtn" class="ghost">填入示例</button>
-      <button id="swapBtn" class="ghost">对调两边</button>
+      <div class="actions">
+        <button id="runBtn" class="primary">开始对比</button>
+        <button id="demoBtn" class="ghost">填入示例</button>
+        <button id="swapBtn" class="ghost">对调两边</button>
+      </div>
     </div>
 
     <details class="adv">
@@ -154,18 +182,23 @@
 
     <div class="card list-card">
       <div class="list-head">
-        <h2 id="songListTitle">共同歌曲</h2>
-        <span id="listCount" class="count"></span>
-        <div class="list-tools">
-          <input id="filter" type="text" placeholder="搜索歌名 / 歌手" autocomplete="off">
-          <div class="viewswitch" id="viewSwitch" role="group" aria-label="列表显示方式">
-            <button data-view="list" title="列表" aria-pressed="true"><svg viewBox="0 0 24 24"><use href="#ic-list"/></svg></button>
-            <button data-view="sm" title="小图标" aria-pressed="false"><svg viewBox="0 0 24 24"><use href="#ic-grid-sm"/></svg></button>
-            <button data-view="md" title="中图标" aria-pressed="false"><svg viewBox="0 0 24 24"><use href="#ic-grid-md"/></svg></button>
-            <button data-view="lg" title="大图标" aria-pressed="false"><svg viewBox="0 0 24 24"><use href="#ic-grid-lg"/></svg></button>
-          </div>
+        <div class="lh-title">
+          <h2 id="songListTitle">共同歌曲</h2>
+          <span id="listCount" class="count"></span>
+        </div>
+        <div class="lh-acts">
           <button id="copyBtn" class="ghost small" title="复制歌名列表"><svg class="btn-ic" viewBox="0 0 24 24"><use href="#ic-copy"/></svg>复制</button>
           <button id="exportBtn" class="ghost small" title="导出到音乐平台"><svg class="btn-ic" viewBox="0 0 24 24"><use href="#ic-export"/></svg>导出</button>
+        </div>
+        <label class="search" for="filter">
+          <svg class="search-ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-search"/></svg>
+          <input id="filter" type="text" placeholder="搜索歌名 / 歌手" autocomplete="off">
+        </label>
+        <div class="viewswitch" id="viewSwitch" role="group" aria-label="列表显示方式">
+          <button data-view="list" title="列表" aria-pressed="true"><svg viewBox="0 0 24 24"><use href="#ic-list"/></svg></button>
+          <button data-view="sm" title="小图标" aria-pressed="false"><svg viewBox="0 0 24 24"><use href="#ic-grid-sm"/></svg></button>
+          <button data-view="md" title="中图标" aria-pressed="false"><svg viewBox="0 0 24 24"><use href="#ic-grid-md"/></svg></button>
+          <button data-view="lg" title="大图标" aria-pressed="false"><svg viewBox="0 0 24 24"><use href="#ic-grid-lg"/></svg></button>
         </div>
       </div>
 
@@ -186,9 +219,11 @@
     </div>
 
     <div class="card hidden" id="variantCard">
-      <div class="list-head">
-        <h2>疑似同一首歌（不同版本）</h2>
-        <span id="variantCount" class="count"></span>
+      <div class="list-head list-head-simple">
+        <div class="lh-title">
+          <h2>疑似同一首歌（不同版本）</h2>
+          <span id="variantCount" class="count"></span>
+        </div>
       </div>
       <p class="note-text" id="variantNote">这些歌在两边名字和歌手一样，但平台里是两条不同的记录（常见于 Live 版、重制版、不同专辑收录）。
         严格口径下没有计入上面的数字。</p>
@@ -199,8 +234,10 @@
   <!-- 对比记录：存在本机服务里，手机/电脑各存一份自己的 -->
   <section class="card history-card" id="historyCard">
     <div class="list-head">
-      <h2>对比记录</h2>
-      <div class="list-tools">
+      <div class="lh-title">
+        <h2>对比记录</h2>
+      </div>
+      <div class="lh-acts">
         <button class="ghost small" id="clearHistoryBtn" type="button">清空</button>
       </div>
     </div>
@@ -298,7 +335,7 @@
 
     <div class="sheet-foot">
       <span class="sheet-note" id="exportNote"></span>
-      <button class="ghost small" type="button" id="exportCsv">下载 CSV</button>
+      <button class="ghost small" id="exportCsv">下载 CSV</button>
     </div>
   </div>
 </div>
