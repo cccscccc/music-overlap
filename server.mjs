@@ -216,7 +216,7 @@ const MAX_BODY = 4 * 1024 * 1024; // 请求体上限
  * 「version 冒号 引号里的东西」，所以下面的写法不能改（别把版本号挪进注释，
  * 也别写成 `const VERSION = '1.2.3'` —— 那样正则搜不到，打包和发版会直接炸）。
  */
-const PKG = { version: '0.11.7' };
+const PKG = { version: '0.12.0' };
 
 /* ------------------------------------------------------------------ *
  * 工具
@@ -258,7 +258,7 @@ const fail = (res, status, message, extra = {}) =>
 /* ═══════════════════════════════════════════════════════════════════════════
  * 检查更新 / 一键更新
  *
- * 版本只有一个来源：上面的 PKG.version。GitHub 上最新一版的 tag（v0.11.7）
+ * 版本只有一个来源：上面的 PKG.version。GitHub 上最新一版的 tag（v0.12.0）
  * 跟它比大小，比它大就算「有新版本」。
  *
  * 为什么是 GitHub：这个程序本来没有后端，所有请求都是直连平台公开接口，
@@ -509,6 +509,23 @@ function buildCandidates(raw) {
   return { candidates: usable, error: '' };
 }
 
+/**
+ * 挑「这个候选该用哪个读取函数」。
+ *
+ * 网易云的用户主页链接（music.163.com/#/user/home?id=…）里那个 id 是**用户 id**，
+ * 不是歌单 id：直接丢给 fetchPlaylist 会 404，或者撞上一个同号的陌生歌单，
+ * 给出完全不相干的结果。netease.match() 已经把它标成 kind: 'user'，
+ * 这里必须照着走 fetchFavorites —— 它先列出 TA 的歌单，再按 specialType=5
+ * 找到「我喜欢的音乐」。
+ *
+ * 单独抽成函数是为了能脱离网络验：loader-check.mjs 喂假平台进来，
+ * 看选中的到底是哪一个读取函数。
+ */
+export function pickLoader(platform, cand) {
+  const useFavorites = cand?.kind === 'user' && typeof platform?.fetchFavorites === 'function';
+  return (id) => (useFavorites ? platform.fetchFavorites(id) : platform.fetchPlaylist(id));
+}
+
 /** 按候选顺序依次尝试，返回第一个成功的 */
 async function loadSide(raw, label) {
   // 手机 App 里「复制链接」得到的常常是短链（163cn.tv / c6.y.qq.com/…），
@@ -527,7 +544,7 @@ async function loadSide(raw, label) {
     const platform = getPlatform(cand.platform);
     if (!platform) continue;
     try {
-      const pl = await platform.fetchPlaylist(cand.id);
+      const pl = await pickLoader(platform, cand)(cand.id);
       return { ...pl, platform: cand.platform, label, guessed: candidates.length > 1 && tried.length > 0, tried };
     } catch (e) {
       tried.push({ platform: cand.platform, message: e?.message || String(e) });
@@ -623,11 +640,22 @@ export async function compare({ aRaw, bRaw }, deps = {}) {
   const candidatesA = [...fpA.values()].reduce((n, v) => n + v.length, 0);
   const candidatesB = [...fpB.values()].reduce((n, v) => n + v.length, 0);
   const otherIds = samePlatform ? new Set(idsB) : new Set();
+  const idSetA = new Set(idsA);
+  const idSetB = new Set(idsB);
+  /*
+   * 两边 ID 相同、但详情只拿到一边。同平台下 ID 相等就是同一首歌（这是最严格的口径），
+   * 所以它们**照样算共同**，列表里显示拿到详情那一边的信息；
+   * 只有「两边都拿不到详情」的才进 noDetail（连歌名都显示不出来）。
+   *
+   * 以前这类歌会被重复计进并集（compB 一次 + noDetail 一次），比例被静默拉低，
+   * 警告还会说「已经从两边和比例里都排除了」——和事实正好相反。
+   */
+  const partialDetail = [];
 
   if (samePlatform) {
     // —— 同平台：ID 严格相等
     for (const id of idsA) {
-      if (!hasDetailB.has(id)) continue;
+      if (!idSetB.has(id)) continue;
       const s = ad.songs.get(id) || bd.songs.get(id);
       if (!s) continue;
       common.push({
@@ -647,8 +675,6 @@ export async function compare({ aRaw, bRaw }, deps = {}) {
     //      那条记录正是 B 侧另一条记录的唯一配对对象，排掉就会漏。B 侧循环里的 setA.has(id) 已经足够。
     //   2) 只有**真正取到详情**的歌才能进指纹表。歌单里存在详情拉不回来的条目（下架 / 版权变动），
     //      只按 trackId 建表会拿一条「名字未知」的空记录去配 B 侧的歌，凭空造出一对假的同名版本。
-    const idSetA = new Set(idsA);
-    const idSetB = new Set(idsB);
     for (const id of idsB) {
       if (idSetA.has(id)) continue; // 同 ID 的已经算过了
       const fp = fingerprint(bd.songs.get(id));
@@ -669,18 +695,22 @@ export async function compare({ aRaw, bRaw }, deps = {}) {
         counterpart: { id: idA, name: sa?.name || '', album: sa?.album || '' },
       });
     }
-    // 没匹配上的：先看是不是「ID 对上了但两边都取不到详情」，那是另一种情况，要单独说
+    // 两边 ID 相同、但详情不齐：分两种，都不能静默丢掉
     for (const id of idsA) {
-      if (hasDetailA.has(id)) continue;
-      if (idSetB.has(id)) {
-        noDetail.push({ id, name: ad.songs.get(id)?.name || '', reason: 'both' });
-        continue;
-      }
+      if (!idSetB.has(id)) continue;
+      const inA = hasDetailA.has(id);
+      const inB = hasDetailB.has(id);
+      if (inA && inB) continue; // 已经算进 common
+      if (!inA && !inB) noDetail.push({ id, name: '', reason: 'both' });
+      else partialDetail.push({ id, side: inA ? 'b' : 'a' });
+    }
+    // 只出现在一侧、又拿不到详情：真的参与不了对比（另一侧没有同一个 ID 可借）
+    for (const id of idsA) {
+      if (idSetB.has(id) || hasDetailA.has(id)) continue;
       unmatchedA.push({ id, name: '', artists: '', reason: 'no-detail' });
     }
     for (const id of idsB) {
-      if (idSetA.has(id)) continue; // 同 ID，上面处理过了
-      if (hasDetailB.has(id)) continue;
+      if (idSetA.has(id) || hasDetailB.has(id)) continue;
       unmatchedB.push({ id, name: '', artists: '', reason: 'no-detail' });
     }
   } else {
@@ -782,6 +812,18 @@ export async function compare({ aRaw, bRaw }, deps = {}) {
   const excludedB = samePlatform
     ? idsB.filter((id) => !hasDetailB.has(id)).length
     : idsB.filter((id) => !bd.songs.get(id) || !fingerprint(bd.songs.get(id))).length;
+  /*
+   * excludedA / excludedB 是「这一侧拿不到详情」的条目数，是事实陈述。
+   * 但真正被排除出比例的只有其中「只出现在这一侧」的那部分——
+   * 另一边有同一个 ID 的那些（partialDetail / noDetail）仍然参与统计。
+   * 跨平台没有「借另一边 ID」这回事，所以那边两者相等。
+   */
+  const soloExcludedA = samePlatform
+    ? idsA.filter((id) => !hasDetailA.has(id) && !idSetB.has(id)).length
+    : excludedA;
+  const soloExcludedB = samePlatform
+    ? idsB.filter((id) => !hasDetailB.has(id) && !idSetA.has(id)).length
+    : excludedB;
 
   const warnings = [];
   for (const [side, ad2] of [[a, ad], [b, bd]]) {
@@ -808,15 +850,38 @@ export async function compare({ aRaw, bRaw }, deps = {}) {
       );
     }
   }
-  if (excludedA || excludedB) {
+  /*
+   * 警告必须和数字对得上。原来不管哪种情况都写「已经从两边和比例里都排除了」，
+   * 可同平台下有两类歌其实参与了统计：两边 ID 相同、只有一边有详情的（算进了共同），
+   * 以及两边都没详情的（仍然留在并集里）。那句话对它们是假的。
+   */
+  if (samePlatform) {
+    /* 同平台下「另一侧有没有同一个 ID」是查得到的，所以能精确说「只出现在一侧」 */
+    const solo = soloExcludedA + soloExcludedB;
+    if (solo) {
+      warnings.push(
+        `有 ${solo} 首拿不到歌曲信息（多半已经下架或版权变动），而且只出现在一侧，` +
+          `没法参与对比，已经从两边和比例里都排除了 —— 剩下的数字仍然只代表参与对比的那些歌。`
+      );
+    }
+  } else if (excludedA || excludedB) {
+    /* 跨平台下拿不到歌名就配不上指纹，它在另一边有没有根本无从判断，
+     * 所以这里不能写「只出现在一侧」——只说它们没参与对比。 */
     warnings.push(
       `有 ${excludedA + excludedB} 首拿不到歌曲信息（多半已经下架或版权变动），` +
         `没法参与对比，已经从两边和比例里都排除了 —— 剩下的数字仍然只代表参与对比的那些歌。`
     );
   }
+  if (partialDetail.length) {
+    warnings.push(
+      `有 ${partialDetail.length} 首两边 ID 相同、但只有一边拿得到歌曲信息：它们仍然算作共同歌曲，` +
+        `列表里显示的是拿到信息那一边的歌名和封面。`
+    );
+  }
   if (noDetail.length) {
     warnings.push(
-      `其中 ${noDetail.length} 首两边都有、ID 也对得上，但都没法确认歌曲信息，所以没算进「共同歌曲」。`
+      `其中 ${noDetail.length} 首两边都有、ID 也对得上，但两边都拿不到歌曲信息，` +
+        `所以没算进「共同歌曲」（它们仍然计入并集）。`
     );
   }
   if (!samePlatform) {
@@ -877,6 +942,10 @@ export async function compare({ aRaw, bRaw }, deps = {}) {
       union,
       comparable: { a: compA, b: compB },
       excluded: { a: excludedA, b: excludedB },
+      // 其中「只出现在这一侧」的部分：这些才真的被排除出比例
+      excludedSolo: { a: soloExcludedA, b: soloExcludedB },
+      // 两边 ID 相同、只有一边拿到详情：算作共同，但歌名 / 封面来自单侧
+      partialDetail: partialDetail.length,
       noDetail: noDetail.length,
       // 跨平台时 unmatched 意义不大，只透传计数方便排查
       unmatched: { a: unmatchedA.length, b: unmatchedB.length },
@@ -935,19 +1004,44 @@ export async function compareMany({ raws }, deps = {}) {
     keys.map((key) => {
       const holders = [];
       per.forEach((m, i) => { if (m.has(key)) holders.push(i); });
-      const first = per[holders[0]].get(key);
-      const s = first.song;
+      /*
+       * 音源按平台顺序挑（网易云 → QQ → 酷狗），和两人对比保持一致；
+       * 同时把另一家平台的同指纹记成 counterpart —— 播放器换源退路靠的就是它
+       * （app.js 的 playableSources() 会把它当成第二个来源）。
+       *
+       * 以前这里只取 holders[0]，既没按平台顺序挑、也没有 counterpart，
+       * 所以 3 个人以上时「网易云是 VIP、QQ 却能听」的歌会直接被跳过，
+       * 而 README 写的是「会自动换来源，两边都不行才跳过」。
+       */
+      const ordered = [...holders].sort(
+        (x, y) => ORDER.indexOf(sides[x].platform) - ORDER.indexOf(sides[y].platform)
+      );
+      const primaryIdx = ordered[0];
+      const primary = per[primaryIdx].get(key);
+      const s = primary.song;
+      const altIdx = ordered.find((i) => sides[i].platform !== sides[primaryIdx].platform);
+      const alt = altIdx === undefined ? null : per[altIdx].get(key);
       return {
         key,
-        id: first.id,
+        id: primary.id,
         name: s.name,
         artists: s.artists,
         album: s.album,
         cover: s.cover || '',
         dt: s.dt,
-        platform: sides[holders[0]].platform,
+        platform: sides[primaryIdx].platform,
         holders,
-        audio: { platform: sides[holders[0]].platform, id: first.id },
+        audio: { platform: sides[primaryIdx].platform, id: primary.id },
+        ...(alt
+          ? {
+              counterpart: {
+                platform: sides[altIdx].platform,
+                id: alt.id,
+                name: alt.song.name,
+                album: alt.song.album,
+              },
+            }
+          : {}),
       };
     });
 

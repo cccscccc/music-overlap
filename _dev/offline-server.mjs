@@ -278,6 +278,9 @@ function compare(aRaw, bRaw) {
 /* ------------------------------------------------------------------ *
  * 多人对比：规则与真后端一致（按「歌名 + 歌手」算，人数越多交集越窄）
  * ------------------------------------------------------------------ */
+/* 音源优先级，和 platforms/index.mjs 的 ORDER 保持一致（网易云 → QQ → 酷狗） */
+const AUDIO_ORDER = ['netease', 'qq', 'kugou'];
+
 function compareMany(raws) {
   const sides = [];
   for (let i = 0; i < raws.length; i++) {
@@ -305,11 +308,29 @@ function compareMany(raws) {
     const holders = [];
     per.forEach((m, i) => { if (m.has(key)) holders.push(i); });
     if (holders.length < 2) continue;
-    const first = per[holders[0]].get(key);
+    // 和真后端一致：音源按平台顺序挑，另一家平台的同指纹记成 counterpart（播放器的换源退路）
+    const ordered = [...holders].sort(
+      (x, y) => AUDIO_ORDER.indexOf(sides[x].platform) - AUDIO_ORDER.indexOf(sides[y].platform)
+    );
+    const primaryIdx = ordered[0];
+    const primary = per[primaryIdx].get(key);
+    const altIdx = ordered.find((i) => sides[i].platform !== sides[primaryIdx].platform);
+    const alt = altIdx === undefined ? null : per[altIdx].get(key);
     const item = {
-      ...first,
+      ...primary,
       holders,
-      audio: { platform: sides[holders[0]].platform, id: String(first.id) },
+      platform: sides[primaryIdx].platform,
+      audio: { platform: sides[primaryIdx].platform, id: String(primary.id) },
+      ...(alt
+        ? {
+            counterpart: {
+              platform: sides[altIdx].platform,
+              id: String(alt.id),
+              name: alt.name,
+              album: alt.album,
+            },
+          }
+        : {}),
     };
     if (holders.length === sides.length) every.push(item);
     songs.push(item);

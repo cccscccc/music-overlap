@@ -14,6 +14,10 @@
  *      compare() 里却检查 loadSide() 那个对象，永远为 false。
  *   3) ID 相同、但两边都取不到详情时，原来被 `if (!s) continue` 静默丢弃，
  *      而分母仍按歌单总数算。
+ *   4) ID 相同、但**只有一边**拿得到详情时，原来会被重复计进并集（compB 一次 +
+ *      noDetail 一次），比例被静默拉低，警告还说「已经从比例里排除了」——正好相反。
+ *   5) 多人对比原来只取 holders[0] 当音源、也不给 counterpart，
+ *      于是 3 个人以上「网易云是 VIP、QQ 却能听」的歌会被直接跳过。
  *
  * 用法：node _dev/compare-check.mjs
  */
@@ -241,6 +245,103 @@ console.log('\n【6】分母只算真正参与对比的歌');
   ok('歌单条目数仍然如实保留（A 侧 100）', r.a.read === 100, `实得 ${r.a.read}`);
   ok('重合度是 100%，不再被拿不到详情的歌拉低',
     Math.abs(r.common.ratioOfUnion - 1) < 1e-9, `实得 ${(r.common.ratioOfUnion * 100).toFixed(1)}%`);
+}
+
+/* ---------------- 用例 7：ID 相同但只有一边拿得到详情 ---------------- */
+console.log('\n【7】同平台：ID 相同，但只有一边拿得到详情');
+{
+  const aTracks = [
+    ...tracks(2, neteaseId, 1, '共同'),
+    { id: neteaseId(50), song: null },   // A 拿不到详情，B 有
+    { id: neteaseId(51), song: null },   // 两边都拿不到
+    { id: neteaseId(60), song: null },   // 只有 A，且拿不到详情
+  ];
+  const bTracks = [
+    ...tracks(2, neteaseId, 1, '共同'),
+    { id: neteaseId(50), song: song('共同50', '歌手50') },
+    { id: neteaseId(51), song: null },
+  ];
+  const { deps } = fake({ aPlatform: 'netease', bPlatform: 'netease', aTracks, bTracks });
+  const r = await compare({ aRaw: 'A', bRaw: 'B' }, deps);
+
+  ok('那首「只有 B 有详情」的算进了共同（ID 相等是同平台最严格的口径）',
+    r.common.count === 3, `实得 ${r.common.count}`);
+  ok('它的歌名来自 B 侧', r.songs.find((s) => s.id === neteaseId(50))?.name === '共同50',
+    JSON.stringify(r.songs.map((s) => s.name)));
+  ok('partialDetail 单独报出来 = 1', r.common.partialDetail === 1, `实得 ${r.common.partialDetail}`);
+  ok('两边都没详情的那首仍然只算 noDetail = 1', r.common.noDetail === 1, `实得 ${r.common.noDetail}`);
+  /* 参与对比的 ID 一共 4 个（id1、id2、id50、id51），每个只能算一次。
+   * 以前 id50 会在 compB 和 noDetail 里各算一次 → 并集 5，比例被静默拉低。 */
+  ok('并集 = 4（四个真正参与对比的 ID，各算一次）', r.common.union === 4, `实得 ${r.common.union}`);
+  ok('「只出现在一侧且没详情」的才被排除：A 侧 1 首、B 侧 0 首',
+    r.common.excludedSolo.a === 1 && r.common.excludedSolo.b === 0,
+    JSON.stringify(r.common.excludedSolo));
+  ok('excluded 仍然如实报「这一侧拿不到详情」的条目数（A 侧 3 首）',
+    r.common.excluded.a === 3, `实得 ${r.common.excluded.a}`);
+  ok('警告说清了「只有一边拿得到歌曲信息」',
+    r.warnings.some((w) => w.includes('只有一边拿得到歌曲信息')), JSON.stringify(r.warnings));
+  ok('警告说清了「两边都拿不到、仍然计入并集」',
+    r.warnings.some((w) => w.includes('仍然计入并集')), JSON.stringify(r.warnings));
+  ok('「已排除」那句只针对只出现在一侧的',
+    r.warnings.some((w) => w.includes('只出现在一侧')), JSON.stringify(r.warnings));
+}
+
+/* ---------------- 用例 8：多人跨平台的音源与 counterpart ---------------- */
+console.log('\n【8】多人：音源按平台顺序挑，并带上 counterpart 当换源退路');
+{
+  const { compareMany } = await import('../server.mjs');
+
+  const songAll = song('三个人都有', '歌手甲');
+  const songTwo = song('两个人有', '歌手乙');
+  const defs = {
+    p1: { platform: 'netease', tracks: [{ id: neteaseId(1), song: songAll }] },
+    p2: { platform: 'qq', tracks: [{ id: qqId(1), song: songAll }, { id: qqId(3), song: songTwo }] },
+    p3: { platform: 'netease', tracks: [{ id: neteaseId(1), song: songAll }, { id: neteaseId(3), song: songTwo }] },
+  };
+  const loadSide = async (raw) => ({
+    platform: defs[raw].platform,
+    label: raw,
+    id: raw,
+    name: `${raw} 的歌单`,
+    cover: '',
+    nickname: raw,
+    avatar: '',
+    trackCount: defs[raw].tracks.length,
+    readCount: defs[raw].tracks.length,
+    isFavorites: false,
+    partial: false,
+    note: '',
+    trackIds: defs[raw].tracks.map((t) => t.id),
+  });
+  const loadDetails = async (side) => {
+    const list = defs[side.label].tracks;
+    return {
+      ids: list.map((t) => t.id),
+      allIds: list.map((t) => t.id),
+      truncated: false,
+      songs: new Map(list.map((t) => [String(t.id), t.song])),
+    };
+  };
+
+  const r = await compareMany({ raws: ['p1', 'p2', 'p3'] }, { loadSide, loadDetails });
+
+  ok('是多人结果', r.kind === 'group' && r.people === 3, `${r.kind} / ${r.people}`);
+  ok('两首歌都进了「至少两人」这一档', r.common.count === 2, `实得 ${r.common.count}`);
+
+  const two = r.songs.find((s) => s.name === '两个人有');
+  ok('音源按平台顺序挑：holders[0] 是 QQ，但音源用的是网易云',
+    two?.audio?.platform === 'netease' && two?.holders?.[0] === 1,
+    JSON.stringify({ audio: two?.audio, holders: two?.holders }));
+  ok('counterpart 指向另一家平台的同一个指纹',
+    two?.counterpart?.platform === 'qq' && two?.counterpart?.id === qqId(3),
+    JSON.stringify(two?.counterpart));
+
+  const all = r.songs.find((s) => s.name === '三个人都有');
+  ok('三人都有那首也带 counterpart', all?.counterpart?.platform === 'qq', JSON.stringify(all?.counterpart));
+  ok('全员那一档同样带 counterpart',
+    r.everyone.length === 1 && r.everyone[0].counterpart?.platform === 'qq', JSON.stringify(r.everyone));
+  ok('每一首都有两个可试的来源（audio + counterpart）',
+    r.songs.every((s) => s.audio?.platform && s.counterpart?.platform), JSON.stringify(r.songs));
 }
 
 console.log(`\n${'─'.repeat(46)}`);
